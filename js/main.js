@@ -2867,7 +2867,7 @@ function bindUI() {
 
   document.getElementById('btn-reset-all')?.addEventListener('click', resetAllSettings);
 
-  // 12. 控制台開關與標題列自由拖曳（桌機與行動裝置皆適用）
+  // 12. 控制臺開關與標題列自由拖曳（桌機與行動裝置皆適用）
   const panel = document.getElementById('control-panel');
   const panelHeader = panel?.querySelector('.panel-header');
   const togglePanelBtn = document.getElementById('btn-toggle-panel');
