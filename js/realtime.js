@@ -14,6 +14,16 @@ const MQTT_URLS = [
   'https://esm.run/@trystero-p2p/mqtt@0.27.0'
 ];
 
+const MQTT_DIRECT_URLS = [
+  'https://cdn.jsdelivr.net/npm/mqtt@5.10.4/+esm',
+  'https://esm.run/mqtt@5.10.4'
+];
+
+const WSS_BROKERS = [
+  'wss://broker.emqx.io:8084/mqtt',
+  'wss://broker.hivemq.com:8884/mqtt'
+];
+
 const APP_ID_NOSTR = 'christmastreeshen.nostr.v1';
 const APP_ID_MQTT = 'christmastreeshen.mqtt.v1';
 
@@ -213,8 +223,14 @@ export function createHostRealtime({
     await stop();
     isDestroyed = false;
     const tasks = [
-      setupChannel('nostr', NOSTR_URLS, APP_ID_NOSTR).catch(() => null),
-      setupChannel('mqtt', MQTT_URLS, APP_ID_MQTT).catch(() => null)
+      setupChannel('nostr', NOSTR_URLS, APP_ID_NOSTR).catch((err) => {
+        console.warn('[Realtime] Host Nostr 通道初始化失敗:', err);
+        return null;
+      }),
+      setupChannel('mqtt', MQTT_URLS, APP_ID_MQTT).catch((err) => {
+        console.warn('[Realtime] Host MQTT 通道初始化失敗:', err);
+        return null;
+      })
     ];
     const results = await Promise.all(tasks);
     channels = results.filter(Boolean);
@@ -288,8 +304,136 @@ export function createHostRealtime({
       });
     }
 
+    // 直連 MQTT over WebSocket 保底通道（無須 WebRTC ICE 打洞，穿透 4G/5G 與企業/校園 Wi-Fi）
+    setupDirectMqttHost().catch((err) => {
+      console.warn('[Realtime] Host Direct MQTT 初始化失敗:', err);
+    });
+
     emitPresence();
     return channels.length > 0;
+  }
+
+  async function setupDirectMqttHost() {
+    const mod = await importWithFallback(MQTT_DIRECT_URLS);
+    if (isDestroyed) return;
+    const mqttLib = mod.default || mod;
+    const upTopic = `cts/v1/${activeRoomId}/up`;
+    const downTopic = `cts/v1/${activeRoomId}/down`;
+
+    for (const brokerUrl of WSS_BROKERS) {
+      if (isDestroyed) return;
+      try {
+        const client = await new Promise((resolve, reject) => {
+          const c = mqttLib.connect(brokerUrl, {
+            clientId: `cts_h_${Math.random().toString(36).slice(2, 10)}`,
+            clean: true,
+            connectTimeout: 5000,
+            reconnectPeriod: 4000
+          });
+          const t = setTimeout(() => {
+            try { c.end(true); } catch (_) {}
+            reject(new Error('MQTT connect timeout'));
+          }, 5500);
+          c.once('connect', () => {
+            clearTimeout(t);
+            resolve(c);
+          });
+          c.once('error', (err) => {
+            clearTimeout(t);
+            try { c.end(true); } catch (_) {}
+            reject(err);
+          });
+        });
+
+        if (isDestroyed) {
+          client.end(true);
+          return;
+        }
+
+        const mqttReply = (action, data, to = null) => {
+          try {
+            client.publish(downTopic, JSON.stringify({ action, data, to }));
+          } catch (_) {}
+        };
+
+        client.subscribe(upTopic);
+        client.on('message', (_topic, buf) => {
+          let msg = null;
+          try {
+            msg = JSON.parse(buf.toString());
+          } catch (_) {
+            return;
+          }
+          if (!msg || typeof msg !== 'object') return;
+          const peerId = String(msg.peerId || '');
+          if (!peerId) return;
+          const data = msg.data;
+
+          if (msg.action === 'hello') {
+            const info = data && typeof data === 'object' ? data : {};
+            connectedPeers.set(peerId, {
+              participantId: String(info.participantId || peerId).slice(0, 48),
+              name: String(info.name || '').trim().slice(0, 16),
+              channelKey: 'wss-mqtt',
+              lastSeen: Date.now()
+            });
+            mqttReply('sync', { version: stateVersion, state: getSyncState() }, peerId);
+            emitPresence();
+          } else if (msg.action === 'ping') {
+            const info = data && typeof data === 'object' ? data : {};
+            const existing = connectedPeers.get(peerId) || { channelKey: 'wss-mqtt' };
+            connectedPeers.set(peerId, {
+              participantId: String(info.participantId || existing.participantId || peerId).slice(0, 48),
+              name: String(info.name || existing.name || '').trim().slice(0, 16),
+              channelKey: 'wss-mqtt',
+              lastSeen: Date.now()
+            });
+            const needSync = Number(info.clientVersion || 0) !== stateVersion;
+            mqttReply('pong', needSync ? { version: stateVersion, state: getSyncState() } : { version: stateVersion }, peerId);
+          } else if (msg.action === 'wish' && data && typeof data === 'object') {
+            const msgId = String(data.msgId || '');
+            if (markProcessed(msgId) && typeof onParticipantWish === 'function') {
+              onParticipantWish({
+                participantId: String(data.participantId || peerId).slice(0, 48),
+                text: String(data.text || '').trim().slice(0, 30),
+                author: String(data.author || '').trim().slice(0, 16),
+                theme: String(data.theme || 'gold')
+              });
+            }
+            mqttReply('ack', { msgId, version: stateVersion }, peerId);
+          } else if (msg.action === 'fw' && data && typeof data === 'object') {
+            const msgId = String(data.msgId || '');
+            if (markProcessed(msgId) && typeof onParticipantFirework === 'function') {
+              onParticipantFirework({
+                participantId: String(data.participantId || peerId).slice(0, 48),
+                author: String(data.author || '').trim().slice(0, 16)
+              });
+            }
+            mqttReply('ack', { msgId, version: stateVersion }, peerId);
+          } else if (msg.action === 'leave') {
+            connectedPeers.delete(peerId);
+            emitPresence();
+          }
+        });
+
+        channels.push({
+          channelKey: 'wss-mqtt',
+          room: {
+            leave: () => {
+              try { client.end(true); } catch (_) {}
+              return Promise.resolve();
+            }
+          },
+          sendSync: (payload, targetOrOpts) => {
+            const targetId = typeof targetOrOpts === 'string' ? targetOrOpts : targetOrOpts?.target;
+            mqttReply('sync', payload, targetId || null);
+          }
+        });
+        break;
+      } catch (_) {
+        // 嘗試下一個公開 Broker
+      }
+    }
   }
 
   async function stop() {
@@ -342,6 +486,7 @@ export function createParticipantRealtime({
   let activeChannels = new Map(); // channelKey -> { room, actions }
   let lockedChannelKey = null;
   let raceTimer = null;
+  let connectTimeoutTimer = null;
   let pingTimer = null;
   let clientVersion = 0;
   let currentStatus = 'connecting'; // connecting | connected | disconnected
@@ -370,6 +515,7 @@ export function createParticipantRealtime({
     if (lockedChannelKey === winnerKey) return;
     lockedChannelKey = winnerKey;
     clearTimeout(raceTimer);
+    clearTimeout(connectTimeoutTimer);
 
     for (const [key, ch] of activeChannels.entries()) {
       if (key !== winnerKey) {
@@ -456,8 +602,109 @@ export function createParticipantRealtime({
     sendHelloOnChannel(chObj);
   }
 
+  async function openDirectMqttClient() {
+    if (activeChannels.has('wss-mqtt')) return;
+    const mod = await importWithFallback(MQTT_DIRECT_URLS);
+    const mqttLib = mod.default || mod;
+    const upTopic = `cts/v1/${roomId}/up`;
+    const downTopic = `cts/v1/${roomId}/down`;
+    const clientPeerId = `mq-c-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    for (const brokerUrl of WSS_BROKERS) {
+      if (lockedChannelKey && lockedChannelKey !== 'wss-mqtt') return;
+      try {
+        const client = await new Promise((resolve, reject) => {
+          const c = mqttLib.connect(brokerUrl, {
+            clientId: `cts_c_${Math.random().toString(36).slice(2, 10)}`,
+            clean: true,
+            connectTimeout: 5000,
+            reconnectPeriod: 4000
+          });
+          const t = setTimeout(() => {
+            try { c.end(true); } catch (_) {}
+            reject(new Error('MQTT client timeout'));
+          }, 5500);
+          c.once('connect', () => {
+            clearTimeout(t);
+            resolve(c);
+          });
+          c.once('error', (err) => {
+            clearTimeout(t);
+            try { c.end(true); } catch (_) {}
+            reject(err);
+          });
+        });
+
+        const mqttSend = (action, data) => {
+          try {
+            client.publish(upTopic, JSON.stringify({ action, peerId: clientPeerId, data }));
+          } catch (_) {}
+        };
+
+        const chObj = {
+          channelKey: 'wss-mqtt',
+          room: {
+            leave: () => {
+              mqttSend('leave', {});
+              try { client.end(true); } catch (_) {}
+              return Promise.resolve();
+            }
+          },
+          sendHello: (d) => mqttSend('hello', d),
+          sendPing: (d) => mqttSend('ping', d),
+          sendWish: (d) => mqttSend('wish', d),
+          sendFw: (d) => mqttSend('fw', d)
+        };
+
+        client.subscribe(downTopic);
+        client.on('message', (_topic, buf) => {
+          let msg = null;
+          try {
+            msg = JSON.parse(buf.toString());
+          } catch (_) {
+            return;
+          }
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.to && msg.to !== clientPeerId) return;
+          const data = msg.data;
+
+          if (msg.action === 'sync' && data && typeof data === 'object') {
+            lockPrimaryChannel('wss-mqtt');
+            const nextVer = Number(data.version || 0);
+            if (nextVer >= clientVersion && data.state) {
+              clientVersion = nextVer;
+              onSyncState?.(data.state, clientVersion);
+            }
+          } else if (msg.action === 'pong' && data && typeof data === 'object') {
+            lockPrimaryChannel('wss-mqtt');
+            const nextVer = Number(data.version || 0);
+            if (data.state && nextVer > clientVersion) {
+              clientVersion = nextVer;
+              onSyncState?.(data.state, clientVersion);
+            }
+          } else if (msg.action === 'ack' && data && typeof data === 'object') {
+            const msgId = String(data.msgId || '');
+            const pending = pendingAckMap.get(msgId);
+            if (pending) {
+              clearTimeout(pending.timerId);
+              pendingAckMap.delete(msgId);
+              onAckSuccess?.(msgId, pending.actionName);
+            }
+          }
+        });
+
+        activeChannels.set('wss-mqtt', chObj);
+        sendHelloOnChannel(chObj);
+        break;
+      } catch (_) {
+        // 嘗試下一個公開 Broker
+      }
+    }
+  }
+
   async function leaveAllChannels() {
     clearTimeout(raceTimer);
+    clearTimeout(connectTimeoutTimer);
     lockedChannelKey = null;
     const leaving = [];
     for (const ch of activeChannels.values()) {
@@ -522,13 +769,29 @@ export function createParticipantRealtime({
         sendHelloOnChannel(chObj);
       }
 
-      openChannel('nostr').catch(() => {});
-      // 若 1.2 秒內尚未收到 sync，平行開啟備援通道
+      // 立即平行開啟 Direct MQTT over WebSocket（無須 WebRTC 打洞，跨 4G/5G 與 Wi-Fi 最穩定）
+      openDirectMqttClient().catch((err) => {
+        console.warn('[Realtime] Client Direct MQTT 初始化失敗:', err);
+      });
+
+      openChannel('nostr').catch((err) => {
+        console.warn('[Realtime] Client Nostr 通道初始化失敗:', err);
+      });
+      // 若 1.2 秒內尚未收到 sync，平行開啟 Trystero MQTT 備援通道
       raceTimer = setTimeout(() => {
         if (!lockedChannelKey) {
-          openChannel('mqtt').catch(() => {});
+          openChannel('mqtt').catch((err) => {
+            console.warn('[Realtime] Client MQTT 通道初始化失敗:', err);
+          });
         }
       }, 1200);
+
+      // 若 9 秒後仍未連上任何通道，提示使用者重連
+      connectTimeoutTimer = setTimeout(() => {
+        if (!lockedChannelKey) {
+          setStatus('disconnected');
+        }
+      }, 9000);
     } catch (_) {
       setStatus('disconnected');
     } finally {
