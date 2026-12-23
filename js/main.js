@@ -11,6 +11,13 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { audioEngine } from './audio.js';
 import { initMascot, resetMascotPosition } from './mascot.js';
 import { initCaptureStudio } from './capture.js';
+import { createHostRealtime, createParticipantRealtime } from './realtime.js';
+import {
+  initHostRoomUI,
+  initParticipantUI,
+  getOrCreateHostRoomId,
+  saveHostRoomId
+} from './room-ui.js';
 
 // ========================================================
 // 狀態設定與主題色盤
@@ -110,8 +117,14 @@ const state = {
   wishTags: [],
   snowmen: [],
   wishes: [],
+  showWishNames: true,
   textFireworkPresets: DEFAULT_TEXT_FIREWORKS.map((item) => ({ ...item }))
 };
+
+function notifyWishesChanged() {
+  window.__updateRealtimeStats?.();
+  window.__broadcastRealtimeSync?.();
+}
 
 let autoFwTimer = null;
 let autoFwPlayCursor = 0;
@@ -1672,6 +1685,7 @@ function deleteWishById(wishId, silent = false) {
   if (typeof window.__renderWishHistory === 'function') {
     window.__renderWishHistory();
   }
+  notifyWishesChanged();
   if (!silent) showToast('已刪除該筆願望與樹上吊牌');
 }
 
@@ -3026,6 +3040,7 @@ function bindUI() {
         updateWishTagOnTree(target);
         renderWishHistory();
         resetWishFormMode();
+        notifyWishesChanged();
         showToast('已更新願望內容與樹上 3D 許願吊牌！');
       }
       return;
@@ -3045,6 +3060,7 @@ function bindUI() {
 
     hangWishOnTree(newWish);
     spawnFirework();
+    notifyWishesChanged();
 
     if (wishBanner && wishBannerText) {
       const signSuffix = author ? `（— ${author}）` : '';
@@ -3225,6 +3241,7 @@ function importAllSettingsJson(data) {
   if (typeof window.__renderWishHistory === 'function') {
     window.__renderWishHistory();
   }
+  notifyWishesChanged();
 
   audioEngine.playStarMagic();
   showToast(`已成功匯入設定（${state.placedOrnaments.length} 個裝飾、${state.wishes.length} 個願望）！`);
@@ -3320,6 +3337,7 @@ function resetAllSettings() {
   controls.update();
   resetMascotPosition();
   studioController?.closeStudio();
+  notifyWishesChanged();
 
   showToast('已一鍵清除所有設定，恢復最初潔淨狀態！');
 }
@@ -3334,20 +3352,131 @@ function escapeHtml(str) {
 }
 
 // ========================================================
-// 啟動應用程式
+// 啟動應用程式（自動依 ?host=<roomId> 切換主控端／參與者端）
 // ========================================================
+function initRealtimeBridge(hostRoomId) {
+  if (hostRoomId) {
+    // 參與者端（手機掃碼加入）
+    document.body.classList.add('participant-mode');
+    document.getElementById('participant-view')?.classList.remove('hidden');
+
+    let rt = null;
+    const pUI = initParticipantUI({
+      onSendWish: (wishPayload) => rt?.sendWish(wishPayload),
+      onSendFirework: (fwPayload) => rt?.sendFirework(fwPayload),
+      onReconnect: () => rt?.reconnect(),
+      onProfileChange: () => rt?.notifyProfileUpdate()
+    });
+
+    rt = createParticipantRealtime({
+      roomId: hostRoomId,
+      getParticipantMeta: () => pUI.getMeta(),
+      onSyncState: (syncedState) => pUI.renderSyncedState(syncedState),
+      onStatusChange: (status) => pUI.updateStatus(status),
+      onAckSuccess: (_msgId, actionName) => pUI.showAckSuccess(actionName),
+      onAckFailed: () => pUI.showAckFailed()
+    });
+    rt.init();
+    return;
+  }
+
+  // 主控端（老師／主辦方大屏）
+  let currentRoomId = getOrCreateHostRoomId();
+  let hostUI = null;
+
+  const getSyncState = () => ({
+    showNames: state.showWishNames,
+    wishes: state.wishes.map((w) => ({
+      id: w.id,
+      text: w.text,
+      author: state.showWishNames ? (w.author || '') : '',
+      theme: w.theme || 'gold'
+    }))
+  });
+
+  const hostRealtime = createHostRealtime({
+    roomId: currentRoomId,
+    getSyncState,
+    onParticipantWish: ({ text, author, theme }) => {
+      if (!text) return;
+      const validTheme = WISH_TAG_THEMES[theme] ? theme : 'gold';
+      const newWish = {
+        id: `wish-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text,
+        author: author || '',
+        theme: validTheme
+      };
+      state.wishes.unshift(newWish);
+      hangWishOnTree(newWish);
+      spawnFirework();
+      window.__renderWishHistory?.();
+
+      const displayAuthor = state.showWishNames && author ? `（— ${author}）` : '';
+      const wishBanner = document.getElementById('wish-banner');
+      const wishBannerText = document.getElementById('wish-banner-text');
+      if (wishBanner && wishBannerText) {
+        wishBannerText.textContent = `收到新願望：${text}${displayAuthor}`;
+        wishBanner.classList.remove('hidden');
+        setTimeout(() => wishBanner.classList.add('hidden'), 4600);
+      }
+
+      hostUI?.pulseFabNotice(`新願望：${text}`);
+      hostUI?.updateStats();
+      hostRealtime.broadcastSync();
+    },
+    onParticipantFirework: ({ author }) => {
+      spawnFirework();
+      const namePart = state.showWishNames && author ? `${author} ` : '有夥伴';
+      showToast(`${namePart}從手機送來祝福煙火！`);
+    },
+    onPresenceChange: (presence) => {
+      hostUI?.updateStats(presence);
+    }
+  });
+
+  hostUI = initHostRoomUI({
+    getRoomId: () => currentRoomId,
+    setRoomId: (code) => {
+      currentRoomId = code;
+      saveHostRoomId(code);
+    },
+    getWishes: () => state.wishes,
+    getShowNames: () => state.showWishNames,
+    setShowNames: (val) => {
+      state.showWishNames = val;
+      hostRealtime.broadcastSync();
+    },
+    onDeleteWish: (wishId) => deleteWishById(wishId),
+    onRerollRoom: (nextCode) => hostRealtime.switchRoom(nextCode),
+    showToast
+  });
+
+  window.__broadcastRealtimeSync = () => hostRealtime.broadcastSync();
+  window.__updateRealtimeStats = () => hostUI?.updateStats();
+
+  hostRealtime.start();
+}
+
 function bootstrap() {
+  const params = new URLSearchParams(window.location.search);
+  const hostRoomId = (params.get('host') || '').trim();
+
   initScene();
-  bindUI();
+  if (!hostRoomId) {
+    bindUI();
+  }
   initMascot();
   animate();
+  initRealtimeBridge(hostRoomId);
 
   // 隱藏載入遮罩並顯示歡迎提示
   const loading = document.getElementById('loading-overlay');
   if (loading) {
     setTimeout(() => {
       loading.classList.add('fade-out');
-      showToast('歡迎來到 ChristmasTreeShen！點彩色字放煙火、掛上專屬許願牌！');
+      if (!hostRoomId) {
+        showToast('歡迎來到 ChristmasTreeShen！點彩色字放煙火、掛上專屬許願牌！');
+      }
     }, 450);
   }
 }

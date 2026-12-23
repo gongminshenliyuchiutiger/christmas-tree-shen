@@ -21,6 +21,13 @@
   <!-- 自訂樣式 -->
   <link rel="stylesheet" href="css/style.css" />
 
+  <!-- QR Code 產生器 -->
+  <script
+    src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"
+    crossorigin="anonymous"
+    referrerpolicy="no-referrer"
+  ></script>
+
   <!-- Three.js ESM Import Map -->
   <script type="importmap">
     {
@@ -471,6 +478,149 @@
     <i class="fa-solid fa-star fa-spin"></i>
     <span id="wish-banner-text"></span>
   </div>
+
+  <!-- 主控端右下角掃碼懸浮球 -->
+  <button id="scan-fab" class="scan-fab hidden" type="button" title="展開掃碼加入小卡">
+    <i class="fa-solid fa-qrcode"></i>
+    <span id="scan-fab-badge" class="scan-fab-badge">0</span>
+    <span id="scan-fab-toast" class="scan-fab-toast hidden"></span>
+  </button>
+
+  <!-- 主控端無遮罩可拖曳浮動 QR 小卡 -->
+  <section id="scan-card" class="scan-card hidden" aria-label="掃碼加入浮動小卡">
+    <div id="scan-card-header" class="scan-card-header" title="按住標題列可自由拖曳">
+      <div class="scan-card-title">
+        <i class="fa-solid fa-qrcode"></i>
+        <span>掃碼一起掛願望</span>
+      </div>
+      <div class="scan-card-head-actions">
+        <button id="btn-scan-size" type="button" class="scan-icon-btn" title="切換 QR Code 大小">
+          <i class="fa-solid fa-magnifying-glass-plus"></i>
+        </button>
+        <button id="btn-scan-close" type="button" class="scan-icon-btn" title="收起小卡">
+          <i class="fa-solid fa-minus"></i>
+        </button>
+      </div>
+    </div>
+    <div class="scan-card-body">
+      <div id="scan-qr-box" class="scan-qr-box" title="點擊切換放大或縮小"></div>
+      <div class="scan-meta-row">
+        <span class="scan-room-chip">代碼 <strong id="scan-room-code">------</strong></span>
+        <span class="scan-stat-chip"><i class="fa-solid fa-mobile-screen"></i> <strong id="scan-peer-count">0</strong> 臺</span>
+        <span class="scan-stat-chip"><i class="fa-solid fa-star"></i> <strong id="scan-wish-count">0</strong> 則</span>
+      </div>
+      <p class="scan-privacy-note">
+        <i class="fa-solid fa-shield-halved"></i> 資料僅留存本臺大屏，不傳至他處
+      </p>
+      <div id="scan-file-url-wrap" class="scan-file-url-wrap hidden">
+        <input type="url" id="scan-custom-url" placeholder="貼上已部署網址以產生掃碼連結..." aria-label="輸入部署網址" />
+        <button type="button" id="btn-scan-apply-url" class="sub-btn">套用</button>
+      </div>
+      <div class="scan-card-actions">
+        <button type="button" id="btn-scan-list" class="sub-btn">
+          <i class="fa-solid fa-users"></i> 名單
+        </button>
+        <button type="button" id="btn-scan-copy" class="sub-btn">
+          <i class="fa-solid fa-copy"></i> 複製連結
+        </button>
+        <button type="button" id="btn-scan-reroll" class="sub-btn">
+          <i class="fa-solid fa-arrows-rotate"></i> 換代碼
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 主控端名單與隱私管理彈窗 -->
+  <div id="participants-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="participants-title">
+    <div class="modal-card participants-card">
+      <button id="btn-close-participants" class="modal-close" aria-label="關閉名單管理">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+      <div class="modal-icon-wrap">
+        <i class="fa-solid fa-users"></i>
+      </div>
+      <h3 id="participants-title">即時參與名單與願望管理</h3>
+      <div class="privacy-toggle-row">
+        <label class="check-pill">
+          <input type="checkbox" id="chk-show-wish-names" checked />
+          <i class="fa-solid fa-id-badge"></i>
+          <span>大屏與同步牆顯示署名標籤</span>
+        </label>
+        <span class="participants-summary">
+          線上 <strong id="modal-peer-count">0</strong> 臺・願望 <strong id="modal-wish-count">0</strong> 則
+        </span>
+      </div>
+      <div id="participants-online-list" class="participants-online-list"></div>
+      <div id="participants-wish-list" class="wish-history"></div>
+    </div>
+  </div>
+
+  <!-- 參與者端（手機掃碼加入）精簡互動介面 -->
+  <main id="participant-view" class="participant-view hidden" aria-label="手機掃碼許願互動區">
+    <div class="participant-status-bar">
+      <div class="participant-conn-row">
+        <span id="p-conn-badge" class="p-conn-badge connecting">
+          <i class="fa-solid fa-circle-notch fa-spin"></i>
+          <span id="p-conn-text">正在連線至大屏...</span>
+        </span>
+        <div class="participant-bar-btns">
+          <button type="button" id="btn-p-reconnect" class="sub-btn hidden">
+            <i class="fa-solid fa-rotate"></i> 重連
+          </button>
+          <button type="button" id="btn-p-switch-user" class="sub-btn" title="清除目前身分換下一位使用">
+            <i class="fa-solid fa-user-plus"></i> 換下一位
+          </button>
+        </div>
+      </div>
+      <div class="participant-name-row">
+        <label for="p-name-input"><i class="fa-solid fa-user-tag"></i></label>
+        <input type="text" id="p-name-input" maxlength="16" placeholder="輸入名字或座號（選填）" />
+      </div>
+    </div>
+
+    <section class="participant-card">
+      <h2><i class="fa-solid fa-star"></i> 掛上你的聖誕願望</h2>
+      <p class="participant-hint">送出後將即時飛上大屏 3D 聖誕樹，資料僅留存本臺大屏，不傳至他處。</p>
+      <form id="p-wish-form" class="participant-form">
+        <input type="text" id="p-wish-input" maxlength="30" placeholder="寫下願望（例如：平安健康、心想事成）" required />
+        <div class="wish-style-row" role="radiogroup" aria-label="選擇許願牌顏色">
+          <button type="button" class="p-wish-chip active" data-p-theme="gold">
+            <i class="fa-solid fa-tag"></i> 暖金
+          </button>
+          <button type="button" class="p-wish-chip" data-p-theme="red">
+            <i class="fa-solid fa-tag"></i> 聖誕紅
+          </button>
+          <button type="button" class="p-wish-chip" data-p-theme="cyan">
+            <i class="fa-solid fa-tag"></i> 極光藍
+          </button>
+          <button type="button" class="p-wish-chip" data-p-theme="pink">
+            <i class="fa-solid fa-tag"></i> 粉彩
+          </button>
+        </div>
+        <div id="p-inline-feedback" class="inline-toast hidden" role="status"></div>
+        <div class="participant-submit-row">
+          <button type="submit" id="btn-p-wish-submit" class="primary-btn">
+            <i class="fa-solid fa-paper-plane"></i> 送出願望上樹
+          </button>
+          <button type="button" id="btn-p-firework" class="sub-btn p-fw-btn">
+            <i class="fa-solid fa-burst"></i> 幫大屏放煙火
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <section class="participant-card participant-feed-card">
+      <div class="participant-feed-head">
+        <h3><i class="fa-solid fa-tree"></i> 大屏許願牆即時動態</h3>
+        <span id="p-feed-count" class="badge-count">0 則</span>
+      </div>
+      <div id="p-wish-feed" class="p-wish-feed">
+        <div class="p-feed-empty">
+          <i class="fa-solid fa-spinner fa-spin"></i> 等待大屏同步最新願望中...
+        </div>
+      </div>
+    </section>
+  </main>
 
   <!-- 網頁左下角吉祥物：懸停霓虹彩色發光抖動、可自由拖曳到任何地方 -->
   <div id="mascot-widget" class="mascot-widget" title="拖曳我到任何地方！點擊我說句聖誕話">

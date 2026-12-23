@@ -463,7 +463,16 @@ body {
   color: #ffffff;
 }
 
-.action-row,
+.action-row {
+  display: flex;
+  gap: 6px;
+}
+
+.action-row .sub-btn {
+  flex: 1 1 auto;
+  padding: 8px 6px;
+}
+
 .mode-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -484,15 +493,17 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   padding: 8px 8px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.06);
   color: var(--text-main);
   font-family: inherit;
-  font-size: 0.78rem;
+  font-size: 0.77rem;
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
   transition: all 0.2s ease;
 }
@@ -729,9 +740,17 @@ body.studio-mode .site-footer {
   pointer-events: none;
 }
 
-body.studio-mode .top-bar,
-body.studio-mode .control-panel {
+body.studio-mode .top-bar {
   z-index: 115;
+}
+
+/* 進入攝影棚預覽時自動收合控制面板與掃碼懸浮元件，避免遮擋取景框與工具列 */
+body.studio-mode .control-panel,
+body.studio-mode .scan-fab,
+body.studio-mode .scan-card {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translateY(16px);
 }
 
 /* ========================================================
@@ -739,6 +758,8 @@ body.studio-mode .control-panel {
 ======================================================== */
 body.clean-mode .top-bar,
 body.clean-mode .control-panel,
+body.clean-mode .scan-fab,
+body.clean-mode .scan-card,
 body.clean-mode .toast-message,
 body.clean-mode .wish-banner,
 body.clean-mode .mascot-widget,
@@ -1632,5 +1653,547 @@ body.clean-mode .site-footer {
   .icon-pill {
     padding: 8px 9px;
     font-size: 0.84rem;
+  }
+}
+
+.hidden {
+  display: none !important;
+}
+
+.modal-backdrop {
+  z-index: 1200;
+}
+
+/* ========================================================
+   掃碼懸浮球與無遮罩可拖曳浮動 QR 小卡（主控端）
+======================================================== */
+.scan-fab {
+  position: fixed;
+  bottom: 22px;
+  right: 22px;
+  z-index: 1050;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 214, 118, 0.55);
+  background: linear-gradient(135deg, #1b3b6f, #0d2144);
+  color: #ffd166;
+  font-size: 1.45rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 18px rgba(255, 209, 102, 0.28);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.scan-fab:hover {
+  transform: scale(1.07);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58), 0 0 24px rgba(255, 209, 102, 0.45);
+}
+
+.scan-fab-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ff4d6d;
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #081226;
+}
+
+.scan-fab-toast {
+  position: absolute;
+  right: 68px;
+  bottom: 10px;
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(12, 26, 52, 0.94);
+  border: 1px solid rgba(255, 209, 102, 0.45);
+  color: #fff3c4;
+  font-size: 0.8rem;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+.scan-card {
+  position: fixed;
+  bottom: 90px;
+  right: 22px;
+  z-index: 1060;
+  width: 290px;
+  max-width: calc(100vw - 24px);
+  background: rgba(10, 22, 46, 0.92);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 214, 118, 0.35);
+  border-radius: 18px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.6);
+  color: #f4f7ff;
+  overflow: hidden;
+}
+
+.scan-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: rgba(255, 209, 102, 0.12);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.scan-card-header:active {
+  cursor: grabbing;
+}
+
+.scan-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #ffd166;
+}
+
+.scan-card-head-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.scan-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2ecff;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scan-card-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.scan-qr-box {
+  padding: 10px;
+  background: #ffffff;
+  border-radius: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.2s ease;
+}
+
+.scan-qr-box img,
+.scan-qr-box canvas {
+  display: block;
+}
+
+.qr-fallback {
+  width: 156px;
+  height: 156px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #0d1b2a;
+  font-weight: 900;
+  font-size: 1.4rem;
+}
+
+.scan-meta-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.78rem;
+}
+
+.scan-room-chip,
+.scan-stat-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #dce8ff;
+}
+
+.scan-room-chip strong {
+  color: #ffd166;
+  letter-spacing: 0.06em;
+}
+
+.scan-privacy-note {
+  margin: 0;
+  font-size: 0.75rem;
+  color: #9ec5ff;
+  text-align: center;
+}
+
+.scan-file-url-wrap {
+  width: 100%;
+  display: flex;
+  gap: 6px;
+}
+
+.scan-file-url-wrap input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(6, 14, 30, 0.85);
+  color: #ffffff;
+  font-size: 0.76rem;
+}
+
+.scan-card-actions {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.scan-card-actions .sub-btn {
+  padding: 7px 6px;
+  font-size: 0.76rem;
+}
+
+/* 兩段式確認按鈕狀態 */
+.confirm-armed {
+  background: #d90429 !important;
+  border-color: #ff4d6d !important;
+  color: #ffffff !important;
+}
+
+/* 名單管理彈窗 */
+.participants-card {
+  max-width: 520px;
+}
+
+.privacy-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.participants-summary {
+  font-size: 0.8rem;
+  color: #b8cdf5;
+}
+
+.participants-online-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+  max-height: 92px;
+  overflow-y: auto;
+}
+
+.online-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(46, 196, 182, 0.16);
+  border: 1px solid rgba(46, 196, 182, 0.4);
+  color: #aaf5ec;
+  font-size: 0.78rem;
+}
+
+.online-chip i {
+  font-size: 0.5rem;
+  color: #2ec4b6;
+}
+
+.online-empty {
+  font-size: 0.8rem;
+  color: #93a8cf;
+  padding: 6px 0;
+}
+
+/* ========================================================
+   參與者端（手機掃碼加入）精簡模式
+======================================================== */
+body.participant-mode .top-actions,
+body.participant-mode .control-panel,
+body.participant-mode .scan-fab,
+body.participant-mode .scan-card,
+body.participant-mode .capture-overlay {
+  display: none !important;
+}
+
+body.participant-mode {
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: 84px;
+}
+
+.participant-view {
+  position: relative;
+  z-index: 40;
+  width: min(520px, calc(100vw - 24px));
+  margin: 78px auto 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.participant-status-bar,
+.participant-card {
+  background: rgba(10, 22, 46, 0.84);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 214, 118, 0.25);
+  border-radius: 18px;
+  padding: 14px 16px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.48);
+  color: #f4f7ff;
+}
+
+.participant-conn-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.p-conn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.p-conn-badge.connecting {
+  background: rgba(255, 209, 102, 0.16);
+  color: #ffd166;
+}
+
+.p-conn-badge.connected {
+  background: rgba(46, 196, 182, 0.18);
+  color: #72efdd;
+}
+
+.p-conn-badge.disconnected {
+  background: rgba(255, 77, 109, 0.2);
+  color: #ff8fa3;
+}
+
+.participant-bar-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.participant-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.participant-name-row label {
+  color: #ffd166;
+}
+
+.participant-name-row input,
+.participant-form input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(6, 14, 30, 0.82);
+  color: #ffffff;
+  font-size: 0.94rem;
+}
+
+.participant-card h2 {
+  margin: 0 0 6px;
+  font-size: 1.06rem;
+  color: #ffd166;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.participant-hint {
+  margin: 0 0 12px;
+  font-size: 0.8rem;
+  color: #a9c1ea;
+}
+
+.participant-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.p-wish-chip {
+  flex: 1;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dce8ff;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.p-wish-chip.active {
+  border-color: #ffd166;
+  background: rgba(255, 209, 102, 0.22);
+  color: #fff3c4;
+  font-weight: 700;
+}
+
+.inline-toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(46, 196, 182, 0.18);
+  border: 1px solid rgba(46, 196, 182, 0.45);
+  color: #aaf5ec;
+  font-size: 0.84rem;
+}
+
+.inline-toast.error {
+  background: rgba(255, 77, 109, 0.2);
+  border-color: rgba(255, 77, 109, 0.5);
+  color: #ffb3c1;
+}
+
+.participant-submit-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.participant-submit-row .primary-btn {
+  flex: 1;
+  min-width: 150px;
+}
+
+.p-fw-btn {
+  padding: 10px 14px;
+}
+
+.participant-feed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.participant-feed-head h3 {
+  margin: 0;
+  font-size: 0.96rem;
+  color: #e2ecff;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.p-wish-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.p-feed-empty {
+  text-align: center;
+  padding: 14px;
+  font-size: 0.84rem;
+  color: #9bb2db;
+}
+
+.p-feed-item {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border-left: 3px solid #ffd166;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.p-feed-item.theme-red {
+  border-left-color: #ff4d6d;
+}
+
+.p-feed-item.theme-cyan {
+  border-left-color: #00f5d4;
+}
+
+.p-feed-item.theme-pink {
+  border-left-color: #ff8fab;
+}
+
+.p-feed-text {
+  font-size: 0.9rem;
+  color: #ffffff;
+}
+
+.p-feed-text i {
+  color: #ffd166;
+  margin-right: 4px;
+}
+
+.p-feed-author {
+  font-size: 0.76rem;
+  color: #a9c1ea;
+  align-self: flex-end;
+}
+
+@media (max-width: 640px) {
+  body {
+    padding-bottom: 84px;
+  }
+
+  .scan-fab {
+    width: 50px;
+    height: 50px;
+    font-size: 1.25rem;
+    bottom: 16px;
+    right: 14px;
+  }
+
+  .scan-card {
+    right: 12px;
+    bottom: 74px;
   }
 }
