@@ -17,6 +17,20 @@ const MQTT_URLS = [
 const APP_ID_NOSTR = 'christmastreeshen.nostr.v1';
 const APP_ID_MQTT = 'christmastreeshen.mqtt.v1';
 
+const RTC_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' }
+  ]
+};
+
+function extractPeerId(ctxOrId) {
+  if (typeof ctxOrId === 'string') return ctxOrId;
+  if (ctxOrId && typeof ctxOrId.peerId === 'string') return ctxOrId.peerId;
+  return '';
+}
+
 async function importWithFallback(urls) {
   for (const url of urls) {
     try {
@@ -30,7 +44,7 @@ async function importWithFallback(urls) {
 
 function safeSend(sendFn, data, targetPeerId = null) {
   try {
-    const p = targetPeerId ? sendFn(data, targetPeerId) : sendFn(data);
+    const p = targetPeerId ? sendFn(data, { target: targetPeerId }) : sendFn(data);
     if (p && typeof p.catch === 'function') {
       p.catch(() => {});
     }
@@ -96,7 +110,7 @@ export function createHostRealtime({
     const mod = await importWithFallback(urls);
     if (isDestroyed) return null;
 
-    const room = mod.joinRoom({ appId, identity: 'none' }, activeRoomId);
+    const room = mod.joinRoom({ appId, identity: 'none', rtcConfig: RTC_CONFIG }, activeRoomId);
 
     const [sendSync] = room.makeAction('sync');
     const [sendAck] = room.makeAction('ack');
@@ -106,7 +120,9 @@ export function createHostRealtime({
     const [, onWish] = room.makeAction('wish');
     const [, onFw] = room.makeAction('fw');
 
-    room.onPeerJoin((peerId) => {
+    room.onPeerJoin((ctx) => {
+      const peerId = extractPeerId(ctx);
+      if (!peerId) return;
       connectedPeers.set(peerId, {
         participantId: '',
         name: '',
@@ -117,12 +133,16 @@ export function createHostRealtime({
       emitPresence();
     });
 
-    room.onPeerLeave((peerId) => {
+    room.onPeerLeave((ctx) => {
+      const peerId = extractPeerId(ctx);
+      if (!peerId) return;
       connectedPeers.delete(peerId);
       emitPresence();
     });
 
-    onHello((data, peerId) => {
+    onHello((data, ctx) => {
+      const peerId = extractPeerId(ctx);
+      if (!peerId) return;
       const info = data && typeof data === 'object' ? data : {};
       connectedPeers.set(peerId, {
         participantId: String(info.participantId || peerId).slice(0, 48),
@@ -134,7 +154,9 @@ export function createHostRealtime({
       emitPresence();
     });
 
-    onPing((data, peerId) => {
+    onPing((data, ctx) => {
+      const peerId = extractPeerId(ctx);
+      if (!peerId) return;
       const info = data && typeof data === 'object' ? data : {};
       const existing = connectedPeers.get(peerId) || { channelKey };
       connectedPeers.set(peerId, {
@@ -150,7 +172,8 @@ export function createHostRealtime({
       safeSend(sendPong, payload, peerId);
     });
 
-    onWish((data, peerId) => {
+    onWish((data, ctx) => {
+      const peerId = extractPeerId(ctx);
       if (!data || typeof data !== 'object') return;
       const msgId = String(data.msgId || '');
       const isNew = markProcessed(msgId);
@@ -162,10 +185,11 @@ export function createHostRealtime({
           theme: String(data.theme || 'gold')
         });
       }
-      safeSend(sendAck, { msgId, version: stateVersion }, peerId);
+      if (peerId) safeSend(sendAck, { msgId, version: stateVersion }, peerId);
     });
 
-    onFw((data, peerId) => {
+    onFw((data, ctx) => {
+      const peerId = extractPeerId(ctx);
       if (!data || typeof data !== 'object') return;
       const msgId = String(data.msgId || '');
       const isNew = markProcessed(msgId);
@@ -175,7 +199,7 @@ export function createHostRealtime({
           author: String(data.author || '').trim().slice(0, 16)
         });
       }
-      safeSend(sendAck, { msgId, version: stateVersion }, peerId);
+      if (peerId) safeSend(sendAck, { msgId, version: stateVersion }, peerId);
     });
 
     return {
@@ -257,7 +281,10 @@ export function createHostRealtime({
       channels.push({
         channelKey: 'local',
         room: { leave: () => { bc.close(); return Promise.resolve(); } },
-        sendSync: (payload, targetPeerId) => bcSend('sync', payload, targetPeerId)
+        sendSync: (payload, targetOrOpts) => {
+          const targetId = typeof targetOrOpts === 'string' ? targetOrOpts : targetOrOpts?.target;
+          bcSend('sync', payload, targetId || null);
+        }
       });
     }
 
@@ -364,7 +391,7 @@ export function createParticipantRealtime({
       : (mqttMod || (mqttMod = await importWithFallback(MQTT_URLS)));
 
     const appId = isNostr ? APP_ID_NOSTR : APP_ID_MQTT;
-    const room = mod.joinRoom({ appId, identity: 'none' }, roomId);
+    const room = mod.joinRoom({ appId, identity: 'none', rtcConfig: RTC_CONFIG }, roomId);
 
     const [sendHello] = room.makeAction('hello');
     const [sendPing] = room.makeAction('ping');
