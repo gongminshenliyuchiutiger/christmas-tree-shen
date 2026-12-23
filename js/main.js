@@ -2867,22 +2867,87 @@ function bindUI() {
 
   document.getElementById('btn-reset-all')?.addEventListener('click', resetAllSettings);
 
-  // 12. 行動裝置控制台開關
+  // 12. 控制台開關與標題列自由拖曳（桌機與行動裝置皆適用）
   const panel = document.getElementById('control-panel');
+  const panelHeader = panel?.querySelector('.panel-header');
   const togglePanelBtn = document.getElementById('btn-toggle-panel');
   const closePanelBtn = document.getElementById('btn-close-panel');
 
+  const isDrawerViewport = () => window.innerWidth <= 980;
+
+  function syncPanelBtnState() {
+    if (!panel || !togglePanelBtn) return;
+    const isVisible = isDrawerViewport()
+      ? panel.classList.contains('open')
+      : !panel.classList.contains('collapsed');
+    togglePanelBtn.classList.toggle('active', isVisible);
+    togglePanelBtn.setAttribute('aria-expanded', String(isVisible));
+  }
+
+  syncPanelBtnState();
+  window.addEventListener('resize', syncPanelBtnState);
+
   togglePanelBtn?.addEventListener('click', () => {
-    const isOpen = panel.classList.toggle('open');
-    togglePanelBtn.classList.toggle('active', isOpen);
-    togglePanelBtn.setAttribute('aria-expanded', String(isOpen));
+    if (!panel) return;
+    if (isDrawerViewport()) {
+      panel.classList.toggle('open');
+      panel.classList.remove('collapsed');
+    } else {
+      panel.classList.toggle('collapsed');
+    }
+    syncPanelBtnState();
   });
 
   closePanelBtn?.addEventListener('click', () => {
+    if (!panel) return;
     panel.classList.remove('open');
-    togglePanelBtn?.classList.remove('active');
-    togglePanelBtn?.setAttribute('aria-expanded', 'false');
+    if (!isDrawerViewport()) {
+      panel.classList.add('collapsed');
+    }
+    syncPanelBtnState();
   });
+
+  if (panel && panelHeader) {
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let baseLeft = 0;
+    let baseTop = 0;
+
+    const stopPanelDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      panel.classList.remove('dragging');
+    };
+
+    panelHeader.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      dragging = true;
+      panel.classList.add('dragging');
+      const rect = panel.getBoundingClientRect();
+      startX = e.clientX;
+      startY = e.clientY;
+      baseLeft = rect.left;
+      baseTop = rect.top;
+      panelHeader.setPointerCapture?.(e.pointerId);
+    });
+
+    panelHeader.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const rect = panel.getBoundingClientRect();
+      const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+      const nextLeft = Math.min(maxLeft, Math.max(8, baseLeft + (e.clientX - startX)));
+      const nextTop = Math.min(maxTop, Math.max(8, baseTop + (e.clientY - startY)));
+      panel.style.left = `${nextLeft}px`;
+      panel.style.top = `${nextTop}px`;
+      panel.style.right = 'auto';
+      panel.style.bottom = 'auto';
+    });
+
+    panelHeader.addEventListener('pointerup', stopPanelDrag);
+    panelHeader.addEventListener('pointercancel', stopPanelDrag);
+  }
 
   // 13. 禮物祝福彈窗關閉
   const blessingModal = document.getElementById('blessing-modal');
