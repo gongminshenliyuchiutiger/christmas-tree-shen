@@ -111,7 +111,7 @@ export function createHostRealtime({
       });
     }
     onPresenceChange({
-      peerCount: connectedPeers.size,
+      peerCount: uniqueParticipants.size,
       participants: Array.from(uniqueParticipants.values())
     });
   }
@@ -235,8 +235,9 @@ export function createHostRealtime({
     const results = await Promise.all(tasks);
     channels = results.filter(Boolean);
 
-    // 同瀏覽器多開分頁即時通道（支援同機測試與離線雙開）
-    if (typeof BroadcastChannel !== 'undefined' && !isDestroyed) {
+    // 同瀏覽器多開分頁即時通道（支援同機測試與離線雙開；可用 ?notlocal=1 強制走遠端網路）
+    const disableLocal = new URLSearchParams(window.location.search).has('notlocal');
+    if (!disableLocal && typeof BroadcastChannel !== 'undefined' && !isDestroyed) {
       const bc = new BroadcastChannel(`cts_room_${activeRoomId}`);
       const hostPeerId = `bc-host-${Date.now()}`;
       const bcSend = (action, data, targetPeerId = null) => {
@@ -320,20 +321,21 @@ export function createHostRealtime({
     const upTopic = `cts/v1/${activeRoomId}/up`;
     const downTopic = `cts/v1/${activeRoomId}/down`;
 
-    for (const brokerUrl of WSS_BROKERS) {
-      if (isDestroyed) return;
-      try {
+    await Promise.allSettled(
+      WSS_BROKERS.map(async (brokerUrl, idx) => {
+        if (isDestroyed) return;
         const client = await new Promise((resolve, reject) => {
           const c = mqttLib.connect(brokerUrl, {
             clientId: `cts_h_${Math.random().toString(36).slice(2, 10)}`,
             clean: true,
-            connectTimeout: 5000,
+            forceNativeWebSocket: true,
+            connectTimeout: 6000,
             reconnectPeriod: 4000
           });
           const t = setTimeout(() => {
             try { c.end(true); } catch (_) {}
             reject(new Error('MQTT connect timeout'));
-          }, 5500);
+          }, 6500);
           c.once('connect', () => {
             clearTimeout(t);
             resolve(c);
@@ -374,18 +376,18 @@ export function createHostRealtime({
             connectedPeers.set(peerId, {
               participantId: String(info.participantId || peerId).slice(0, 48),
               name: String(info.name || '').trim().slice(0, 16),
-              channelKey: 'wss-mqtt',
+              channelKey: `wss-mqtt-${idx}`,
               lastSeen: Date.now()
             });
             mqttReply('sync', { version: stateVersion, state: getSyncState() }, peerId);
             emitPresence();
           } else if (msg.action === 'ping') {
             const info = data && typeof data === 'object' ? data : {};
-            const existing = connectedPeers.get(peerId) || { channelKey: 'wss-mqtt' };
+            const existing = connectedPeers.get(peerId) || { channelKey: `wss-mqtt-${idx}` };
             connectedPeers.set(peerId, {
               participantId: String(info.participantId || existing.participantId || peerId).slice(0, 48),
               name: String(info.name || existing.name || '').trim().slice(0, 16),
-              channelKey: 'wss-mqtt',
+              channelKey: `wss-mqtt-${idx}`,
               lastSeen: Date.now()
             });
             const needSync = Number(info.clientVersion || 0) !== stateVersion;
@@ -417,7 +419,7 @@ export function createHostRealtime({
         });
 
         channels.push({
-          channelKey: 'wss-mqtt',
+          channelKey: `wss-mqtt-${idx}`,
           room: {
             leave: () => {
               try { client.end(true); } catch (_) {}
@@ -429,11 +431,8 @@ export function createHostRealtime({
             mqttReply('sync', payload, targetId || null);
           }
         });
-        break;
-      } catch (_) {
-        // 嘗試下一個公開 Broker
-      }
-    }
+      })
+    );
   }
 
   async function stop() {
@@ -603,27 +602,29 @@ export function createParticipantRealtime({
   }
 
   async function openDirectMqttClient() {
-    if (activeChannels.has('wss-mqtt')) return;
     const mod = await importWithFallback(MQTT_DIRECT_URLS);
     const mqttLib = mod.default || mod;
     const upTopic = `cts/v1/${roomId}/up`;
     const downTopic = `cts/v1/${roomId}/down`;
-    const clientPeerId = `mq-c-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
-    for (const brokerUrl of WSS_BROKERS) {
-      if (lockedChannelKey && lockedChannelKey !== 'wss-mqtt') return;
-      try {
+    await Promise.allSettled(
+      WSS_BROKERS.map(async (brokerUrl, idx) => {
+        const chKey = `wss-mqtt-${idx}`;
+        if (activeChannels.has(chKey) || (lockedChannelKey && lockedChannelKey !== chKey)) return;
+        const clientPeerId = `mq-c-${idx}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
         const client = await new Promise((resolve, reject) => {
           const c = mqttLib.connect(brokerUrl, {
             clientId: `cts_c_${Math.random().toString(36).slice(2, 10)}`,
             clean: true,
-            connectTimeout: 5000,
+            forceNativeWebSocket: true,
+            connectTimeout: 6000,
             reconnectPeriod: 4000
           });
           const t = setTimeout(() => {
             try { c.end(true); } catch (_) {}
             reject(new Error('MQTT client timeout'));
-          }, 5500);
+          }, 6500);
           c.once('connect', () => {
             clearTimeout(t);
             resolve(c);
@@ -635,6 +636,11 @@ export function createParticipantRealtime({
           });
         });
 
+        if (lockedChannelKey && lockedChannelKey !== chKey) {
+          try { client.end(true); } catch (_) {}
+          return;
+        }
+
         const mqttSend = (action, data) => {
           try {
             client.publish(upTopic, JSON.stringify({ action, peerId: clientPeerId, data }));
@@ -642,7 +648,7 @@ export function createParticipantRealtime({
         };
 
         const chObj = {
-          channelKey: 'wss-mqtt',
+          channelKey: chKey,
           room: {
             leave: () => {
               mqttSend('leave', {});
@@ -656,7 +662,6 @@ export function createParticipantRealtime({
           sendFw: (d) => mqttSend('fw', d)
         };
 
-        client.subscribe(downTopic);
         client.on('message', (_topic, buf) => {
           let msg = null;
           try {
@@ -669,14 +674,14 @@ export function createParticipantRealtime({
           const data = msg.data;
 
           if (msg.action === 'sync' && data && typeof data === 'object') {
-            lockPrimaryChannel('wss-mqtt');
+            lockPrimaryChannel(chKey);
             const nextVer = Number(data.version || 0);
             if (nextVer >= clientVersion && data.state) {
               clientVersion = nextVer;
               onSyncState?.(data.state, clientVersion);
             }
           } else if (msg.action === 'pong' && data && typeof data === 'object') {
-            lockPrimaryChannel('wss-mqtt');
+            lockPrimaryChannel(chKey);
             const nextVer = Number(data.version || 0);
             if (data.state && nextVer > clientVersion) {
               clientVersion = nextVer;
@@ -693,13 +698,17 @@ export function createParticipantRealtime({
           }
         });
 
-        activeChannels.set('wss-mqtt', chObj);
-        sendHelloOnChannel(chObj);
-        break;
-      } catch (_) {
-        // 嘗試下一個公開 Broker
-      }
-    }
+        activeChannels.set(chKey, chObj);
+        client.subscribe(downTopic, () => {
+          sendHelloOnChannel(chObj);
+          setTimeout(() => {
+            if (!lockedChannelKey && activeChannels.has(chKey)) {
+              sendHelloOnChannel(chObj);
+            }
+          }, 1500);
+        });
+      })
+    );
   }
 
   async function leaveAllChannels() {
@@ -723,8 +732,9 @@ export function createParticipantRealtime({
     try {
       await leaveAllChannels();
 
-      // 開啟同瀏覽器分頁即時通道（支援同機雙開測試）
-      if (typeof BroadcastChannel !== 'undefined') {
+      // 開啟同瀏覽器分頁即時通道（支援同機雙開測試；可用 ?notlocal=1 強制走遠端網路）
+      const disableLocal = new URLSearchParams(window.location.search).has('notlocal');
+      if (!disableLocal && typeof BroadcastChannel !== 'undefined') {
         const bc = new BroadcastChannel(`cts_room_${roomId}`);
         const clientPeerId = `bc-cli-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const bcSend = (action, data) => bc.postMessage({ action, data, from: clientPeerId });
